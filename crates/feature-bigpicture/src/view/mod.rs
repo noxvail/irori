@@ -145,6 +145,7 @@ pub(crate) enum OptionsTab {
     Manage,
     Compatibility,
     Saves,
+    Controller,
     Performance,
     DisplayScaling,
     FrameGen,
@@ -152,10 +153,11 @@ pub(crate) enum OptionsTab {
 }
 
 impl OptionsTab {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Manage,
         Self::Compatibility,
         Self::Saves,
+        Self::Controller,
         Self::Performance,
         Self::DisplayScaling,
         Self::FrameGen,
@@ -179,7 +181,7 @@ impl OptionsTab {
             Self::DisplayScaling => Some(perf_studio::PerfTab::Upscaling),
             Self::FrameGen => Some(perf_studio::PerfTab::FrameGen),
             Self::PostFx => Some(perf_studio::PerfTab::PostFx),
-            Self::Manage | Self::Compatibility | Self::Saves => None,
+            Self::Manage | Self::Compatibility | Self::Saves | Self::Controller => None,
         }
     }
 }
