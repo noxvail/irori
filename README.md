@@ -235,6 +235,8 @@ On Linux, you can also use **LSFG-VK** with your Steam copy of Lossless Scaling,
 
 For supported Windows games, **OptiScaler** lets you switch between DLSS, FSR and XeSS upscaling and adjust frame generation. Try **ReShade** to change the look of a game, or **RenoDX** to add or improve HDR in supported single-player games.
 
+For 64-bit Unreal Engine games, open **RenoDX HDR** and select **Other mod…** to find **Unreal Engine Extended (marat569, x64)**. Select **Install selected** to use [marat569's build](https://github.com/marat569/renodx/releases/tag/snapshot). Automatic matches still use the official RenoDX release. Remove an installed RenoDX mod before choosing another one.
+
 <img align="right" alt="" width="38" src="docs/tour/sync.svg">
 
 ## Make it yours

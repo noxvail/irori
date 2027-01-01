@@ -2,15 +2,14 @@
 //! (`renodx-<game>.addon64`, `.addon32` for 32-bit games), loaded by
 //! ReShade's build with full add-on support from the folder ReShade is in.
 //!
-//! Only the official repository's builds are offered: the `snapshot`
-//! release of clshortfuse/renodx on GitHub, rebuilt from its main branch.
+//! Automatic matches come from the `snapshot` release of clshortfuse/renodx.
 //! That release carries `games-index.json`, RenoDX's own catalog (games,
 //! their titles and aliases, the mods for each and their files), and
 //! GitHub's listing of the release names every file with its SHA-256. A
 //! mod is offered when the catalog names a file the release holds with a
-//! digest; its version is the date the file was built. Mods the RenoDX
-//! wiki links on other people's sites and forks are not offered: the user
-//! can download one and choose the file instead.
+//! digest; its version is the date the file was built. The picker also
+//! offers marat569's Unreal Engine Extended on request. Other forks can
+//! be installed from a file the user chooses.
 //!
 //! Downloads are checked against the release's digest and must be Windows
 //! DLLs for the game's processor; they are cached by digest, never bundled.
@@ -38,6 +37,8 @@ use crate::journal::{self, DISABLED_SUFFIX, Existing, Manifest, ModSource, Plann
 use crate::layer::GraphicsMod;
 use crate::pe::{self, Machine};
 
+mod ue_extended;
+
 /// RenoDX's catalog, in its rolling release.
 pub const INDEX_URL: &str =
     "https://github.com/clshortfuse/renodx/releases/download/snapshot/games-index.json";
@@ -49,7 +50,7 @@ pub const DOWNLOADS_URL: &str = "https://github.com/clshortfuse/renodx/releases/
 /// RenoDX's list of mods, for people to read.
 pub const MODS_PAGE: &str = "https://github.com/clshortfuse/renodx/wiki/Mods";
 
-/// Largest add-on Irori writes; RenoDX's are a few megabytes.
+/// Largest add-on Irori accepts from a local file or UE Extended.
 const MAX_ADDON_BYTES: u64 = 64 << 20;
 
 /// An official add-on's file name.
@@ -58,8 +59,7 @@ static ADDON_NAME: Lazy<Regex> =
 
 static SHA256: Lazy<Regex> = lazy_regex::lazy_regex!(r"^[0-9a-f]{64}$");
 
-/// Where the catalog and the builds come from; [`Endpoints::official`]
-/// outside tests.
+/// Where the catalog and its builds come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoints {
     pub index: String,
@@ -343,7 +343,7 @@ impl Catalog {
                 continue;
             };
             for m in game_mods {
-                let Some(id) = str_at(m, "id") else {
+                let Some(id) = str_at(m, "id").filter(|id| *id != ue_extended::ID) else {
                     continue;
                 };
                 let mut builds = Vec::new();
@@ -471,9 +471,30 @@ async fn get(url: &str) -> Result<Vec<u8>> {
     Ok(irori_runtime::download::get_text(url).await?.into_bytes())
 }
 
+/// Resolve the selected source only. Browsing the picker never contacts the fork.
+pub async fn catalog_for(id: Option<&str>, cache: &Path, fresh: bool) -> Result<Catalog> {
+    if id == Some(ue_extended::ID) {
+        return ue_extended::catalog(cache, fresh).await;
+    }
+    let mut catalog = catalog(&Endpoints::official(), cache, fresh).await?;
+    if id.is_none() {
+        ue_extended::offer(&mut catalog);
+    }
+    Ok(catalog)
+}
+
 /// RenoDX's catalog, asked once a day; `fresh` asks again now (an install
 /// checks its download against the digest of the current build).
 pub async fn catalog(endpoints: &Endpoints, cache: &Path, fresh: bool) -> Result<Catalog> {
+    load_catalog(endpoints, cache, fresh, "renodx:snapshot").await
+}
+
+async fn load_catalog(
+    endpoints: &Endpoints,
+    cache: &Path,
+    fresh: bool,
+    cache_key: &str,
+) -> Result<Catalog> {
     let index_path = cache.join("games-index.json");
     let release_path = cache.join("snapshot.json");
     let validate_index = |b: &[u8]| -> Result<Vec<u8>> {
@@ -502,7 +523,7 @@ pub async fn catalog(endpoints: &Endpoints, cache: &Path, fresh: bool) -> Result
             };
             match irori_core_io::github_releases::fetch_guarded_json(
                 &release_url,
-                "renodx:snapshot",
+                cache_key,
                 cached_bytes.is_some(),
                 check,
             )
@@ -568,6 +589,7 @@ pub async fn download(
     if let Ok(bytes) = tokio::fs::read(&path).await
         && matches(&bytes)
     {
+        check_addon(&bytes, build.machine)?;
         return Ok(bytes);
     }
     let bytes = fetch::fetch_bytes(&build.url, &cache.join("downloads"), progress, cancel)
@@ -635,7 +657,7 @@ pub fn other_addon(dir: &Path, name: &str) -> Option<String> {
 /// Which add-on to install.
 #[derive(Debug, Clone)]
 pub enum AddonChoice {
-    /// A build of RenoDX's release.
+    /// A catalog build checked against its publisher's release.
     Official { build: Build, source: ModSource },
     /// A file the user downloaded.
     File(PathBuf),
@@ -662,6 +684,17 @@ pub async fn install(
     progress: ProgressSink,
     cancel: CancellationToken,
 ) -> Result<Manifest> {
+    install_replacing(req, step, progress, cancel, async || Ok(())).await
+}
+
+/// Keep the current installation until its replacement passes verification.
+pub async fn install_replacing(
+    req: AddonRequest,
+    step: Arc<dyn Fn(Step) + Send + Sync>,
+    progress: ProgressSink,
+    cancel: CancellationToken,
+    remove_previous: impl AsyncFnOnce() -> Result<()>,
+) -> Result<Manifest> {
     let reshade = &req.reshade;
     if reshade.kind != GraphicsMod::Reshade || !reshade.addon || !reshade.complete {
         bail!("RenoDX needs ReShade with add-on support installed first");
@@ -686,6 +719,7 @@ pub async fn install(
     if cancel.is_cancelled() {
         bail!(irori_runtime::Cancelled);
     }
+    remove_previous().await?;
     step(Step::Writing);
     let base = Manifest {
         kind: GraphicsMod::Renodx,
