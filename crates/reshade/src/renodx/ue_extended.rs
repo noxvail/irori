@@ -81,6 +81,19 @@ mod tests {
     use crate::pe::tests::build_pe;
 
     #[test]
+    fn extended_keeps_the_publisher_in_confirmations_but_not_saved_labels() {
+        let item = entry(Vec::new());
+        let mut source = item.source();
+        assert_eq!(source.title, "Unreal Engine Extended");
+        assert_eq!(
+            item.install_label(),
+            "Unreal Engine Extended (marat569, x64)"
+        );
+        source.title = "Unreal Engine Extended (marat569, x64)".into();
+        assert_eq!(source.renodx_label(), "Unreal Engine Extended");
+    }
+
+    #[test]
     fn unreal_default_needs_a_confirmed_x64_renderer() {
         let mut picker = catalog();
         offer(&mut picker);
