@@ -1,5 +1,5 @@
 //! RenoDX's HDR add-ons per game ([`irori_reshade::renodx`]) behind
-//! [`irori_services::Backend`]: the official mods offered and the ones for the game, and
+//! [`irori_services::Backend`]: the mods offered and the ones for the game, and
 //! installing one (or a file the user chose) beside ReShade's build with
 //! add-on support, which is installed or switched to on the way. Turning
 //! the add-on on and off and removing it are the shared graphics mod calls
@@ -15,8 +15,7 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result, bail};
 use irori_core::{GameId, cmd_spec::CancellationToken, install::ProgressSink};
 use irori_reshade::renodx::{
-    self, AddonChoice, AddonRequest, Build, Catalog, DetectedEngine, Endpoints, MatchKind,
-    RenodxMod,
+    self, AddonChoice, AddonRequest, Build, Catalog, DetectedEngine, MatchKind, RenodxMod,
 };
 use irori_reshade::{CompatList, GraphicsMod, Manifest, ReshadeError, Step};
 
@@ -35,7 +34,7 @@ pub struct RenodxStatus {
     /// ReShade, when installed: the add-on needs its build with add-on
     /// support.
     pub reshade: Option<Manifest>,
-    /// RenoDX's official mods, when its release could be read.
+    /// Picker entries or the installed mod's catalog.
     pub catalog: Option<Arc<Catalog>>,
     /// Why the catalog couldn't be read.
     pub catalog_error: Option<String>,
@@ -51,13 +50,13 @@ pub struct RenodxStatus {
 }
 
 impl RenodxStatus {
-    /// The catalog's entry of the installed official mod.
+    /// The catalog's entry for the installed mod.
     pub fn installed_mod(&self) -> Option<&RenodxMod> {
         let id = &self.manifest.as_ref()?.source.as_ref()?.id;
         self.catalog.as_ref()?.get(id)
     }
 
-    /// A build of the installed official mod other than the installed
+    /// A build of the installed mod other than the installed
     /// file: RenoDX rebuilt it.
     pub fn update(&self) -> Option<&Build> {
         let manifest = self.manifest.as_ref()?;
@@ -99,8 +98,11 @@ impl Svc {
         let game = self.reshade_game(id)?;
         let manifest = load(GraphicsMod::Renodx, id).await?;
         let reshade = load(GraphicsMod::Reshade, id).await?;
-        let (catalog, catalog_error, limited_until) = match renodx::catalog(
-            &Endpoints::official(),
+        let (catalog, catalog_error, limited_until) = match renodx::catalog_for(
+            manifest
+                .as_ref()
+                .and_then(|m| m.source.as_ref())
+                .map(|s| s.id.as_str()),
             &GraphicsMod::Renodx.cache_dir(),
             false,
         )
@@ -177,7 +179,7 @@ impl Svc {
             RenodxChoice::Mod(mod_id) => {
                 // Asked again now: the build checked against must be the
                 // one the release holds today.
-                let catalog = renodx::catalog(&Endpoints::official(), &cache, true).await?;
+                let catalog = renodx::catalog_for(Some(mod_id), &cache, true).await?;
                 Some(
                     catalog
                         .get(mod_id)
@@ -240,9 +242,6 @@ impl Svc {
         }
 
         let journal = GraphicsMod::Renodx.journal_path(id);
-        if let Some(previous) = load(GraphicsMod::Renodx, id).await? {
-            self.remove_files(&journal, previous).await?;
-        }
         let choice = match (choice, build, chosen_mod) {
             (RenodxChoice::Mod(_), Some(build), Some(m)) => AddonChoice::Official {
                 build,
@@ -254,10 +253,16 @@ impl Svc {
         let request = AddonRequest {
             reshade,
             choice,
-            journal,
+            journal: journal.clone(),
             cache,
         };
-        let manifest = renodx::install(request, step, progress, cancel).await?;
+        let manifest = renodx::install_replacing(request, step, progress, cancel, async || {
+            if let Some(previous) = load(GraphicsMod::Renodx, id).await? {
+                self.remove_files(&journal, previous).await?;
+            }
+            Ok(())
+        })
+        .await?;
         tracing::info!(
             "installed RenoDX {} for {id} in {}",
             manifest.dll,
