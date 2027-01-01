@@ -344,6 +344,52 @@ fn no_progress() -> ProgressSink {
 }
 
 #[tokio::test]
+async fn ue_extended_is_opt_in_and_uses_its_own_release_and_cache() {
+    let temp = tempfile::tempdir().unwrap();
+    let cache = temp.path();
+    std::fs::write(cache.join("games-index.json"), index()).unwrap();
+    std::fs::write(cache.join("snapshot.json"), official_release()).unwrap();
+    let picker = catalog_for(None, cache, false).await.unwrap();
+    let option = picker.get(ue_extended::ID).unwrap();
+    assert_eq!(option.label(), "Unreal Engine Extended (marat569, x64)");
+    assert!(option.builds.is_empty());
+    let (suggested, _) =
+        picker.suggest_with_engine("Valor Mortis", None, Some(DetectedEngine::Unreal));
+    assert_eq!(suggested, [picker.get("unrealengine").unwrap()]);
+    assert_eq!(picker.suggest("Hades II", None).len(), 2);
+    assert!(!cache.join("marat569").exists());
+
+    let fork = cache.join("marat569");
+    std::fs::create_dir(&fork).unwrap();
+    let file = "renodx-ue-extended.addon64";
+    let downloads = "https://github.com/marat569/renodx/releases/download/snapshot/";
+    let fork_index = index()
+        .replace("renodx-unrealengine", "renodx-ue-extended")
+        .replace("unrealengine", "unrealextended");
+    std::fs::write(fork.join("games-index.json"), fork_index).unwrap();
+    std::fs::write(
+        fork.join("snapshot.json"),
+        release(
+            downloads,
+            &[(file, &x64_addon()), ("renodx-hades2.addon64", b"fork")],
+        ),
+    )
+    .unwrap();
+    let selected = catalog_for(Some(&option.id), cache, false).await.unwrap();
+    assert_eq!(selected.mods.len(), 1);
+    let resolved = selected.get(&option.id).unwrap();
+    assert_eq!(resolved.source(), option.source());
+    assert!(resolved.build_for(Machine::X86).is_none());
+    let build = resolved.build_for(Machine::X64).unwrap();
+    assert_eq!(build.url, format!("{downloads}{file}"));
+    assert_eq!(build.sha256, sha(&x64_addon()));
+    assert_eq!(
+        catalog_for(Some("hades2"), cache, false).await.unwrap(),
+        catalog()
+    );
+}
+
+#[tokio::test]
 async fn reads_the_catalog_once_a_day_unless_an_install_asks() {
     let addon = x64_addon();
     let server = Server::start(vec![], vec![("renodx-hades2.addon64", addon)]);
@@ -433,6 +479,15 @@ async fn downloads_are_checked_against_the_release_digest() {
         ReshadeError::of(&err),
         Some(ReshadeError::AddonArch)
     ));
+    let mut cached = build.clone();
+    cached.machine = Machine::X86;
+    let err = download(&cached, cache.path(), &no_progress(), &cancel)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        ReshadeError::of(&err),
+        Some(ReshadeError::AddonArch)
+    ));
 }
 
 fn reshade_manifest(dir: &Path) -> Manifest {
@@ -474,18 +529,24 @@ async fn installs_an_official_build_beside_reshade() {
         .await
         .unwrap();
     let m = c.get("hades2").unwrap();
-    let request = AddonRequest {
+    let build = m.build_for(Machine::X64).unwrap();
+    let request = |build: Build| AddonRequest {
         reshade: reshade_manifest(game.path()),
         choice: AddonChoice::Official {
-            build: m.build_for(Machine::X64).unwrap().clone(),
+            build,
             source: m.source(),
         },
         journal: journal.clone(),
         cache: cache.path().to_path_buf(),
     };
-    let mut installed = install(request, steps(), no_progress(), CancellationToken::new())
-        .await
-        .unwrap();
+    let mut installed = install(
+        request(build.clone()),
+        steps(),
+        no_progress(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     assert_eq!(installed.kind, GraphicsMod::Renodx);
     assert_eq!(installed.version, "2026-11-10");
     assert_eq!(installed.dll, "renodx-hades2.addon64");
@@ -497,6 +558,23 @@ async fn installs_an_official_build_beside_reshade() {
         addon
     );
     assert_eq!(journal::load(&journal).unwrap().as_ref(), Some(&installed));
+
+    let mut bad = build.clone();
+    bad.sha256 = sha(b"new release");
+    let failed = install_replacing(
+        request(bad),
+        steps(),
+        no_progress(),
+        CancellationToken::new(),
+        async || {
+            journal::remove(&journal, &installed, &|_| Ok(()))?;
+            Ok(())
+        },
+    )
+    .await;
+    assert!(failed.is_err());
+    assert_eq!(journal::load(&journal).unwrap().as_ref(), Some(&installed));
+    assert_eq!(std::fs::read(installed.dll_path()).unwrap(), addon);
 
     // Off and on rename the add-on so ReShade doesn't load it.
     journal::set_enabled(&journal, &mut installed, false).unwrap();
