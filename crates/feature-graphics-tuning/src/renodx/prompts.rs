@@ -30,7 +30,7 @@ impl RenodxPanel {
                     .status()
                     .and_then(|s| s.catalog.as_ref())
                     .and_then(|catalog| catalog.get(id))
-                    .map(|m| m.label())
+                    .map(|m| m.install_label())
                     .unwrap_or_else(|| id.clone()),
             };
             confirm_spec(

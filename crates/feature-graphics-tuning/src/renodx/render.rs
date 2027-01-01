@@ -214,7 +214,7 @@ impl RenodxPanel {
         let name = manifest
             .source
             .as_ref()
-            .map(|s| s.title.clone())
+            .map(|s| s.renodx_label().to_owned())
             .unwrap_or_else(|| manifest.dll.clone());
         let subtitle: SharedString = if incomplete {
             format!("{name} · {}", t("settings.renodx.incomplete")).into()

@@ -2,6 +2,7 @@
 //! install, toggle, update, and remove.
 
 use irori_services_media_tuning::MediaTuningServiceExt as _;
+mod picker;
 mod prompts;
 mod render;
 
@@ -17,7 +18,7 @@ use irori_services_media_tuning::{RenodxChoice, RenodxStatus};
 use irori_ui::backend;
 use irori_ui::i18n::{t, t_args};
 
-use irori_ui::settings_widgets::ChoiceItem;
+use picker::ChoiceItem;
 
 use crate::graphics_mods::{
     self, GraphicsModsChanged, ModBusy, ModLoad, ModState, game_supports_reshade, game_title,
@@ -194,7 +195,7 @@ impl RenodxPanel {
             .catalog
             .iter()
             .flat_map(|c| c.mods.iter())
-            .map(|m| ChoiceItem::new(m.id.clone(), m.label()))
+            .map(ChoiceItem::from)
             .collect();
         let picked = preselect(status, self.picked.as_deref());
         self.select.update(cx, |s, cx| {

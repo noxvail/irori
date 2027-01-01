@@ -1,15 +1,34 @@
-use super::{Build, Catalog, Endpoints, MAX_ADDON_BYTES, Machine, RenodxMod, load_catalog};
+use super::{
+    Build, Catalog, Endpoints, MAX_ADDON_BYTES, Machine, ModSource, RenodxMod, load_catalog,
+};
 use anyhow::{Context as _, Result};
 use std::path::Path;
 
 pub(super) const ID: &str = "marat569:ue-extended";
+const TITLE: &str = "Unreal Engine Extended";
 const FILE: &str = "renodx-ue-extended.addon64";
+
+impl ModSource {
+    pub fn renodx_label(&self) -> &str {
+        if self.id == ID { TITLE } else { &self.title }
+    }
+}
+
+impl RenodxMod {
+    pub fn install_label(&self) -> String {
+        if self.id == ID {
+            format!("{} (marat569, x64)", self.title)
+        } else {
+            self.label()
+        }
+    }
+}
 
 fn entry(builds: Vec<Build>) -> RenodxMod {
     RenodxMod {
         id: ID.into(),
-        title: "Unreal Engine Extended".into(),
-        variant: Some("marat569, x64".into()),
+        title: TITLE.into(),
+        variant: None,
         games: Vec::new(),
         exes: Vec::new(),
         status: None,

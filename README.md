@@ -235,7 +235,7 @@ On Linux, you can also use **LSFG-VK** with your Steam copy of Lossless Scaling,
 
 For supported Windows games, **OptiScaler** lets you switch between DLSS, FSR and XeSS upscaling and adjust frame generation. Try **ReShade** to change the look of a game, or **RenoDX** to add or improve HDR in supported single-player games.
 
-For a new **RenoDX HDR** installation, a game-specific match takes priority. Otherwise, if Irori detects Unreal Engine and confirms a 64-bit game, **Install HDR** suggests **Unreal Engine Extended (marat569, x64)** from [marat569’s rolling prerelease](https://github.com/marat569/renodx/releases/tag/snapshot). For the original Unreal Engine mod, use **Other mod…** and **Install selected**. If the architecture is unknown or 32-bit, Irori keeps the usual recommendations. Existing installations keep their update source. Remove an installed RenoDX mod before switching.
+For a new **RenoDX HDR** installation, a game-specific match takes priority. Otherwise, if Irori detects Unreal Engine and confirms a 64-bit game, **Install HDR** suggests **Unreal Engine Extended** from [marat569’s rolling prerelease](https://github.com/marat569/renodx/releases/tag/snapshot). For the original Unreal Engine mod, use **Other mod…** and **Install selected**. If the architecture is unknown or 32-bit, Irori keeps the usual recommendations. Existing installations keep their update source. Remove an installed RenoDX mod before switching.
 
 <img align="right" alt="" width="38" src="docs/tour/sync.svg">
 
