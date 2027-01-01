@@ -2,14 +2,14 @@
 //! (`renodx-<game>.addon64`, `.addon32` for 32-bit games), loaded by
 //! ReShade's build with full add-on support from the folder ReShade is in.
 //!
-//! Automatic matches come from the `snapshot` release of clshortfuse/renodx.
+//! Game-specific matches come from the `snapshot` release of clshortfuse/renodx.
 //! That release carries `games-index.json`, RenoDX's own catalog (games,
 //! their titles and aliases, the mods for each and their files), and
 //! GitHub's listing of the release names every file with its SHA-256. A
 //! mod is offered when the catalog names a file the release holds with a
 //! digest; its version is the date the file was built. The picker also
-//! offers marat569's Unreal Engine Extended on request. Other forks can
-//! be installed from a file the user chooses.
+//! prefers marat569's Unreal Engine Extended for x64 Unreal games without
+//! a dedicated match. Other forks can be installed from a local file.
 //!
 //! Downloads are checked against the release's digest and must be Windows
 //! DLLs for the game's processor; they are cached by digest, never bundled.
@@ -132,7 +132,7 @@ impl RenodxMod {
     }
 }
 
-/// Engine detected from a game's install folder for official generic RenoDX add-ons.
+/// Engine detected from a game's install folder for generic RenoDX add-ons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DetectedEngine {
     Unreal,
@@ -153,7 +153,7 @@ impl DetectedEngine {
 pub enum MatchKind {
     /// Matched the game's title, alias, or executable in RenoDX's catalog.
     Exact,
-    /// Matched an official generic engine mod after detecting the game's engine.
+    /// Matched a generic engine mod after detecting the game's engine.
     Engine(DetectedEngine),
 }
 
@@ -436,6 +436,49 @@ impl Catalog {
             .collect();
         irori_core::util::sort_by_key(&mut found, |m| m.status.as_deref() != Some("stable"));
         found
+    }
+
+    /// Match the game before using an engine default. Blocking: the renderer
+    /// may be a different executable from the configured launcher.
+    pub fn suggest_for_game(
+        &self,
+        title: &str,
+        root: &Path,
+        exe: Option<&Path>,
+        machine: Option<Machine>,
+    ) -> (Vec<&RenodxMod>, Option<MatchKind>) {
+        let name = exe.and_then(Path::file_name).and_then(|n| n.to_str());
+        let engine = detect_engine(root, exe);
+        let (mut mods, kind) = self.suggest_with_engine(title, name, engine);
+        if kind == Some(MatchKind::Exact) || engine != Some(DetectedEngine::Unreal) {
+            return (mods, kind);
+        }
+        let Some(extended) = self.get(ue_extended::ID) else {
+            return (mods, kind);
+        };
+        let machine = match machine {
+            Some(machine) => machine,
+            None => {
+                let Ok(found) =
+                    crate::detect::detect(root, exe, None, &crate::CompatList::default())
+                else {
+                    return (mods, kind);
+                };
+                if found.searched {
+                    let renderer = found.exe.file_name().and_then(|n| n.to_str());
+                    let exact = self.suggest(title, renderer);
+                    if !exact.is_empty() {
+                        return (exact, Some(MatchKind::Exact));
+                    }
+                }
+                found.machine
+            }
+        };
+        if machine == Machine::X64 {
+            mods.insert(0, extended);
+            return (mods, Some(MatchKind::Engine(DetectedEngine::Unreal)));
+        }
+        (mods, kind)
     }
 
     /// Suggest RenoDX mods for a game, falling back to an official generic

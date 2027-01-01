@@ -57,7 +57,63 @@ fn from_catalog(source: &Catalog) -> Result<Catalog> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{DetectedEngine, MatchKind, tests::catalog};
     use super::*;
+    use crate::pe::tests::build_pe;
+
+    #[test]
+    fn unreal_default_needs_a_confirmed_x64_renderer() {
+        let mut picker = catalog();
+        offer(&mut picker);
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let dir = root.join("Game/Binaries/Win64");
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("Game-Win64-Shipping.exe");
+        let legacy = picker.get("unrealengine").unwrap();
+        let extended = picker.get(ID).unwrap();
+        let suggest = |machine| picker.suggest_for_game("Valor Mortis", root, Some(&exe), machine);
+        assert_eq!(suggest(None).0, [legacy]);
+        std::fs::write(&exe, build_pe(0x014c, &["d3d11.dll"], &[])).unwrap();
+        assert_eq!(suggest(None).0, [legacy]);
+        std::fs::write(&exe, build_pe(0x8664, &["d3d11.dll"], &[])).unwrap();
+        let (mods, kind) = suggest(None);
+        assert_eq!(mods, [extended, legacy]);
+        assert_eq!(kind, Some(MatchKind::Engine(DetectedEngine::Unreal)));
+        assert_eq!(suggest(Some(Machine::X86)).0, [legacy]);
+    }
+
+    #[test]
+    fn game_matches_beat_extended_even_behind_a_launcher() {
+        let mut picker = catalog();
+        offer(&mut picker);
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::create_dir_all(root.join("Engine/Binaries")).unwrap();
+        let launcher = root.join("Launcher.exe");
+        std::fs::write(&launcher, build_pe(0x014c, &["kernel32.dll"], &[])).unwrap();
+        std::fs::write(
+            root.join("Hades2.exe"),
+            build_pe(0x8664, &["d3d11.dll"], &[]),
+        )
+        .unwrap();
+        for title in ["Hades II", "Hades 2", "Unlisted"] {
+            let (mods, kind) = picker.suggest_for_game(title, root, Some(&launcher), None);
+            assert_eq!(kind, Some(MatchKind::Exact));
+            assert!(mods.iter().any(|m| m.id == "hades2"));
+            assert!(!mods.iter().any(|m| m.id == ID));
+        }
+    }
+
+    #[test]
+    fn x64_alone_does_not_suggest_extended() {
+        let mut picker = catalog();
+        offer(&mut picker);
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(temp.path().join("UnityPlayer.dll"), []).unwrap();
+        let (mods, _) = picker.suggest_for_game("Unknown", temp.path(), None, Some(Machine::X64));
+        assert!(!mods.iter().any(|m| m.id == ID));
+    }
 
     #[test]
     fn only_the_named_x64_build_is_accepted() {

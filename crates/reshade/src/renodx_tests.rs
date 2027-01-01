@@ -145,7 +145,7 @@ fn official_release() -> String {
     )
 }
 
-fn catalog() -> Catalog {
+pub(super) fn catalog() -> Catalog {
     Catalog::parse(index().as_bytes(), official_release().as_bytes(), DL).unwrap()
 }
 
@@ -344,7 +344,7 @@ fn no_progress() -> ProgressSink {
 }
 
 #[tokio::test]
-async fn ue_extended_is_opt_in_and_uses_its_own_release_and_cache() {
+async fn ue_extended_loads_its_own_release_and_cache_on_demand() {
     let temp = tempfile::tempdir().unwrap();
     let cache = temp.path();
     std::fs::write(cache.join("games-index.json"), index()).unwrap();

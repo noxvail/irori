@@ -581,7 +581,7 @@
   "settings.renodx.error.not_addon": "This isn’t a ReShade add-on. Choose a .addon64 or .addon32 file, such as a RenoDX mod.",
   "settings.renodx.failed": "Couldn’t change RenoDX",
   "settings.renodx.help": "Adds or improves HDR in supported single-player games. Installs ReShade automatically if needed.",
-  "settings.renodx.hero.engine_help": "No game-specific mod yet. Irori detected {engine} and selected RenoDX’s official generic HDR add-on. Installs ReShade automatically if needed.",
+  "settings.renodx.hero.engine_help": "No game-specific mod yet. Irori detected {engine} and selected a generic RenoDX HDR add-on. Installs ReShade automatically if needed.",
   "settings.renodx.hero.exact_help": "Adds or improves HDR via ReShade add-on. Installs ReShade automatically if needed.",
   "settings.renodx.hide_other_mods": "Hide picker",
   "settings.renodx.incomplete": "The last install didn’t finish. Remove it, then install again.",
