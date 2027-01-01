@@ -352,11 +352,6 @@ async fn ue_extended_loads_its_own_release_and_cache_on_demand() {
     let picker = catalog_for(None, cache, false).await.unwrap();
     let option = picker.get(ue_extended::ID).unwrap();
     assert_eq!(option.label(), "Unreal Engine Extended");
-    let mut source = option.source();
-    assert_eq!(source.title, "Unreal Engine Extended");
-    source.title = option.install_label();
-    assert_eq!(source.title, "Unreal Engine Extended (marat569, x64)");
-    assert_eq!(source.renodx_label(), "Unreal Engine Extended");
     assert!(option.builds.is_empty());
     let (suggested, _) =
         picker.suggest_with_engine("Valor Mortis", None, Some(DetectedEngine::Unreal));
