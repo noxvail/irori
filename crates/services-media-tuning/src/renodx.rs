@@ -284,26 +284,31 @@ mod tests {
     #[cfg(unix)]
     use irori_services::Backend;
 
-    fn build(sha: &str) -> String {
-        let release = serde_json::json!({"assets": [{
-            "name": "renodx-game.addon64",
+    fn release(downloads: &str, file: &str, sha: &str) -> String {
+        serde_json::json!({"assets": [{
+            "name": file,
             "size": 3,
             "digest": format!("sha256:{sha}"),
             "updated_at": "2026-11-10T00:00:00Z",
-            "browser_download_url": format!("{}renodx-game.addon64", renodx::DOWNLOADS_URL),
-        }]});
-        release.to_string()
+            "browser_download_url": format!("{downloads}{file}"),
+        }]})
+        .to_string()
+    }
+
+    fn index(id: &str, file: &str) -> String {
+        serde_json::json!({"games": [{"title": "Game", "mods": [{
+            "id": id, "title": "Game",
+            "artifacts": [{"name": file, "arch": "x64"}]
+        }]}]})
+        .to_string()
     }
 
     fn catalog(sha: &str) -> Arc<Catalog> {
-        let index = serde_json::json!({"games": [{"title": "Game", "mods": [{
-            "id": "game", "title": "Game",
-            "artifacts": [{"name": "renodx-game.addon64", "arch": "x64"}]
-        }]}]});
+        let file = "renodx-game.addon64";
         Arc::new(
             Catalog::parse(
-                index.to_string().as_bytes(),
-                build(sha).as_bytes(),
+                index("game", file).as_bytes(),
+                release(renodx::DOWNLOADS_URL, file, sha).as_bytes(),
                 renodx::DOWNLOADS_URL,
             )
             .unwrap(),
@@ -386,8 +391,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn removing_reshade_removes_the_addon_it_loads() {
+    fn test_game(app: &str) -> (tempfile::TempDir, Backend, GameId) {
         use irori_core::{GameInfo, InstallPlatform, InstalledInfo, Runner};
 
         crate::tests::isolate_paths();
@@ -395,7 +399,7 @@ mod tests {
         let game = Arc::new(
             GameInfo {
                 runner: Some(Runner::Sideload),
-                app_name: "graphics-mods".into(),
+                app_name: app.into(),
                 title: "Graphics Mods".into(),
                 is_installed: true,
                 install: Some(InstalledInfo {
@@ -413,7 +417,61 @@ mod tests {
             command: irori_core::cmd_spec::CommandSpec::new("true"),
             saves_fail: false,
         });
-        let b = Backend::start_headless(move |_, _| vec![store]).unwrap();
+        let b = Backend::start_for_tests(move |_, _| vec![store]).unwrap();
+        (dir, b, id)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extended_updates_follow_the_installed_source_and_digest() {
+        use std::fs;
+
+        let (dir, b, id) = test_game("renodx-extended");
+        let rt = b.runtime();
+        let file = "renodx-ue-extended.addon64";
+        let downloads = "https://github.com/marat569/renodx/releases/download/snapshot/";
+        let mut addon = installed("", Some("marat569:ue-extended"));
+        addon.dir = dir.path().to_path_buf();
+        addon.dll = file.into();
+        addon.version = "2026-11-10".into();
+        let manifest = put(
+            &GraphicsMod::Renodx.journal_path(&id),
+            addon,
+            &[(file, b"hdr")],
+        );
+        let digest = &manifest.switch_record().unwrap().sha256;
+        let cache = GraphicsMod::Renodx.cache_dir();
+        let fork = cache.join("marat569");
+        fs::create_dir_all(&fork).unwrap();
+        let official = "renodx-game.addon64";
+        fs::write(cache.join("games-index.json"), index("game", official)).unwrap();
+        fs::write(
+            cache.join("snapshot.json"),
+            release(renodx::DOWNLOADS_URL, official, &"a".repeat(64)),
+        )
+        .unwrap();
+        fs::write(fork.join("games-index.json"), index("unrealextended", file)).unwrap();
+        let snapshot = fork.join("snapshot.json");
+        fs::write(&snapshot, release(downloads, file, digest)).unwrap();
+
+        let status = rt.block_on(b.renodx_status(&id)).unwrap();
+        assert_eq!(status.installed_mod().unwrap().id, "marat569:ue-extended");
+        assert!(status.update().is_none());
+
+        let rebuilt = "b".repeat(64);
+        fs::write(&snapshot, release(downloads, file, &rebuilt)).unwrap();
+        let status = rt.block_on(b.renodx_status(&id)).unwrap();
+        let update = status.update().unwrap();
+        assert_eq!(update.url, format!("{downloads}{file}"));
+        assert_eq!(update.sha256, rebuilt);
+        assert_eq!(update.built, manifest.version);
+        assert_eq!(fs::read(manifest.dll_path()).unwrap(), b"hdr");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn removing_reshade_removes_the_addon_it_loads() {
+        let (dir, b, id) = test_game("graphics-mods");
         let rt = b.runtime();
 
         let mut reshade = installed("", None);
