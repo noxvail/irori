@@ -17,7 +17,7 @@ use irori_core::GameId;
 use irori_core::install::ProgressSink;
 use irori_core::process::CancellationToken;
 use irori_reshade::renodx::{
-    self, AddonChoice, AddonRequest, Build, Catalog, DetectedEngine, MatchKind, RenodxMod,
+    self, AddonChoice, AddonRequest, Build, Catalog, MatchKind, RenodxMod,
 };
 use irori_reshade::{CompatList, GraphicsMod, Manifest, ReshadeError, Step};
 
@@ -117,34 +117,24 @@ impl Svc {
                 (None, Some(format!("{e:#}")), reset)
             }
         };
-        let exe_path = reshade
-            .as_ref()
-            .map(|m| m.exe.clone())
-            .or_else(|| self.configured_exe(id, &game));
-        let exe = exe_path.as_deref().and_then(file_name);
-        let detected_engine: Option<DetectedEngine> = if catalog.is_some() {
-            if let Some(root) = game.install_path() {
-                let exe_for_probe = exe_path.clone();
-                irori_core::task::spawn_blocking(move || {
-                    renodx::detect_engine(&root, exe_for_probe.as_deref())
-                })
-                .await
-                .ok()
-                .flatten()
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        let (suggested, match_kind) = catalog
-            .as_ref()
-            .map(|c| {
-                let (mods, kind) =
-                    c.suggest_with_engine(&game.title, exe.as_deref(), detected_engine);
+        let (suggested, match_kind) = if manifest.is_none()
+            && let Some(catalog) = catalog.clone()
+            && let Some(root) = game.install_path()
+        {
+            let exe = reshade
+                .as_ref()
+                .map(|m| m.exe.clone())
+                .or_else(|| self.configured_exe(id, &game));
+            let machine = reshade.as_ref().map(|m| m.machine);
+            let title = game.title.clone();
+            irori_core::task::spawn_blocking(move || {
+                let (mods, kind) = catalog.suggest_for_game(&title, &root, exe.as_deref(), machine);
                 (mods.into_iter().map(|m| m.id.clone()).collect(), kind)
             })
-            .unwrap_or_default();
+            .await?
+        } else {
+            (Vec::new(), None)
+        };
         let anticheat = anticheat_of(&game).await;
         Ok(RenodxStatus {
             manifest,
@@ -286,26 +276,31 @@ mod tests {
     #[cfg(unix)]
     use irori_services::Backend;
 
-    fn build(sha: &str) -> String {
-        let release = serde_json::json!({"assets": [{
-            "name": "renodx-game.addon64",
+    fn release(downloads: &str, file: &str, sha: &str) -> String {
+        serde_json::json!({"assets": [{
+            "name": file,
             "size": 3,
             "digest": format!("sha256:{sha}"),
             "updated_at": "2026-11-10T00:00:00Z",
-            "browser_download_url": format!("{}renodx-game.addon64", renodx::DOWNLOADS_URL),
-        }]});
-        release.to_string()
+            "browser_download_url": format!("{downloads}{file}"),
+        }]})
+        .to_string()
+    }
+
+    fn index(id: &str, file: &str) -> String {
+        serde_json::json!({"games": [{"title": "Game", "mods": [{
+            "id": id, "title": "Game",
+            "artifacts": [{"name": file, "arch": "x64"}]
+        }]}]})
+        .to_string()
     }
 
     fn catalog(sha: &str) -> Arc<Catalog> {
-        let index = serde_json::json!({"games": [{"title": "Game", "mods": [{
-            "id": "game", "title": "Game",
-            "artifacts": [{"name": "renodx-game.addon64", "arch": "x64"}]
-        }]}]});
+        let file = "renodx-game.addon64";
         Arc::new(
             Catalog::parse(
-                index.to_string().as_bytes(),
-                build(sha).as_bytes(),
+                index("game", file).as_bytes(),
+                release(renodx::DOWNLOADS_URL, file, sha).as_bytes(),
                 renodx::DOWNLOADS_URL,
             )
             .unwrap(),
@@ -388,8 +383,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn removing_reshade_removes_the_addon_it_loads() {
+    fn test_game(app: &str) -> (tempfile::TempDir, Backend, GameId) {
         use irori_core::{GameInfo, InstallPlatform, InstalledInfo, Runner};
 
         crate::tests::isolate_paths();
@@ -397,7 +391,7 @@ mod tests {
         let game = Arc::new(
             GameInfo {
                 runner: Some(Runner::Sideload),
-                app_name: "graphics-mods".into(),
+                app_name: app.into(),
                 title: "Graphics Mods".into(),
                 is_installed: true,
                 install: Some(InstalledInfo {
@@ -416,6 +410,120 @@ mod tests {
             saves_fail: false,
         });
         let b = Backend::start_headless(move |_, _| vec![store]).unwrap();
+        (dir, b, id)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn x64_unreal_prefers_extended_only_for_new_installs() {
+        use std::fs;
+
+        let (dir, b, id) = test_game("unreal-default");
+        let rt = b.runtime();
+        fs::create_dir_all(dir.path().join("Engine/Binaries")).unwrap();
+        let cache = GraphicsMod::Renodx.cache_dir();
+        fs::create_dir_all(&cache).unwrap();
+        let file = "renodx-unrealengine.addon64";
+        let official = serde_json::json!({"games": [{"title": "Unreal Engine", "mods": [{
+            "id": "unrealengine", "title": "Unreal Engine", "support": "generic",
+            "artifacts": [{"name": file, "arch": "x64"}]
+        }]}]});
+        fs::write(cache.join("games-index.json"), official.to_string()).unwrap();
+        fs::write(
+            cache.join("snapshot.json"),
+            release(renodx::DOWNLOADS_URL, file, &"a".repeat(64)),
+        )
+        .unwrap();
+
+        let status = || rt.block_on(b.renodx_status(&id)).unwrap();
+        assert_eq!(status().suggested, ["unrealengine"]);
+        let mut reshade = installed("", None);
+        reshade.kind = GraphicsMod::Reshade;
+        reshade.dll = "dxgi.dll".into();
+        reshade.dir = dir.path().to_path_buf();
+        reshade.exe = dir.path().join("Game.exe");
+        reshade.addon = true;
+        put(
+            &GraphicsMod::Reshade.journal_path(&id),
+            reshade,
+            &[("dxgi.dll", b"reshade")],
+        );
+        let fresh = status();
+        assert_eq!(fresh.suggested, ["marat569:ue-extended", "unrealengine"]);
+        assert_eq!(
+            fresh.match_kind,
+            Some(MatchKind::Engine(RenodxDetectedEngine::Unreal))
+        );
+        assert!(!cache.join("marat569").exists());
+
+        let mut legacy = installed("", Some("unrealengine"));
+        legacy.dir = dir.path().to_path_buf();
+        legacy.dll = file.into();
+        put(
+            &GraphicsMod::Renodx.journal_path(&id),
+            legacy,
+            &[(file, b"hdr")],
+        );
+        let existing = status();
+        assert_eq!(existing.installed_mod().unwrap().id, "unrealengine");
+        assert_eq!(
+            existing.update().unwrap().url,
+            format!("{}{file}", renodx::DOWNLOADS_URL)
+        );
+        assert_eq!(fs::read(dir.path().join(file)).unwrap(), b"hdr");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extended_updates_follow_the_installed_source_and_digest() {
+        use std::fs;
+
+        let (dir, b, id) = test_game("renodx-extended");
+        let rt = b.runtime();
+        let file = "renodx-ue-extended.addon64";
+        let downloads = "https://github.com/marat569/renodx/releases/download/snapshot/";
+        let mut addon = installed("", Some("marat569:ue-extended"));
+        addon.dir = dir.path().to_path_buf();
+        addon.dll = file.into();
+        addon.version = "2026-11-10".into();
+        let manifest = put(
+            &GraphicsMod::Renodx.journal_path(&id),
+            addon,
+            &[(file, b"hdr")],
+        );
+        let digest = &manifest.switch_record().unwrap().sha256;
+        let cache = GraphicsMod::Renodx.cache_dir();
+        let fork = cache.join("marat569");
+        fs::create_dir_all(&fork).unwrap();
+        let official = "renodx-game.addon64";
+        fs::write(cache.join("games-index.json"), index("game", official)).unwrap();
+        fs::write(
+            cache.join("snapshot.json"),
+            release(renodx::DOWNLOADS_URL, official, &"a".repeat(64)),
+        )
+        .unwrap();
+        fs::write(fork.join("games-index.json"), index("unrealextended", file)).unwrap();
+        let snapshot = fork.join("snapshot.json");
+        fs::write(&snapshot, release(downloads, file, digest)).unwrap();
+
+        let status = rt.block_on(b.renodx_status(&id)).unwrap();
+        assert_eq!(status.installed_mod().unwrap().id, "marat569:ue-extended");
+        assert!(status.update().is_none());
+
+        let rebuilt = "b".repeat(64);
+        fs::write(&snapshot, release(downloads, file, &rebuilt)).unwrap();
+        let status = rt.block_on(b.renodx_status(&id)).unwrap();
+        let update = status.update().unwrap();
+        assert_eq!(update.url, format!("{downloads}{file}"));
+        assert_eq!(update.sha256, rebuilt);
+        assert_eq!(update.built, manifest.version);
+        assert_eq!(fs::read(manifest.dll_path()).unwrap(), b"hdr");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn removing_reshade_removes_the_addon_it_loads() {
+        let (dir, b, id) = test_game("graphics-mods");
         let rt = b.runtime();
 
         let mut reshade = installed("", None);

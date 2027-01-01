@@ -19,7 +19,7 @@
 //!   presets stay. A failed or cancelled install undoes its writes.
 //! - [`mod@install`] puts these together.
 //! - [`renodx`] adds RenoDX's HDR add-ons beside ReShade's build with
-//!   add-on support. Catalog downloads, including the optional Unreal Engine
+//!   add-on support. Catalog downloads, including the Unreal Engine
 //!   Extended build, are checked against their publisher's release digests.
 //! - [`optiscaler`] manages OptiScaler (with optional FakeNVAPI and
 //!   OptiPatcher) from official GitHub releases with ETag/TTL caching,
